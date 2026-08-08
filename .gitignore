@@ -1,0 +1,16 @@
+# 敏感信息
+config.json
+*.info
+
+# Python
+__pycache__/
+*.pyc
+
+# Node
+node_modules/
+package.json
+package-lock.json
+
+# Playwright 备选脚本（本地用，不上传）
+checkin.js
+setup.js

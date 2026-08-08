@@ -1,0 +1,28 @@
+name: WorkBuddy 每日签到
+
+on:
+  # 每天北京时间 09:05 触发（UTC 01:05）
+  schedule:
+    - cron: "5 1 * * *"
+  # 支持手动触发（方便调试）
+  workflow_dispatch:
+
+jobs:
+  checkin:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: 拉取代码
+        uses: actions/checkout@v4
+
+      - name: 设置 Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: 执行签到
+        env:
+          WORKBUDDY_ACCESS_TOKEN: ${{ secrets.WORKBUDDY_ACCESS_TOKEN }}
+          WORKBUDDY_ACCOUNT_NAME: ${{ secrets.WORKBUDDY_ACCOUNT_NAME }}
+          WORKBUDDY_UID: ${{ secrets.WORKBUDDY_UID }}
+        run: python checkin.py
