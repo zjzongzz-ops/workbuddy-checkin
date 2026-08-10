@@ -94,29 +94,18 @@ def is_already_checked(resp: dict) -> bool:
 
 
 def checkin(token: str) -> bool:
-    """执行签到流程"""
+    """执行签到流程 - 直接领取，不依赖状态查询（状态接口不可靠）"""
     log("=" * 50)
     log("  WorkBuddy 每日积分签到")
     log("=" * 50)
 
-    # Step 1: 查询签到状态
-    log("查询签到状态...")
-    status = api_post(CHECKIN_STATUS_URL, token)
-    if is_already_checked(status):
-        log("[OK] 今日已签到，无需重复领取")
-        return True
-
-    data = status.get("data", {})
-    if isinstance(data, dict):
-        log(f"   状态: active={data.get('active')}, "
-            f"today_checked_in={data.get('today_checked_in')}, "
-            f"streak_days={data.get('streak_days')}")
-
-    # Step 2: 领取签到
+    # 直接领取签到积分（状态查询接口不可靠，可能误报，跳过它）
     log("领取签到积分...")
     result = api_post(DAILY_CHECKIN_URL, token)
+
+    # 已签到：今天领过了
     if is_already_checked(result):
-        log("[OK] 今日已签到")
+        log("[OK] 今日已签到（可能是重复请求或手动签到）")
         return True
 
     code = result.get("code")
