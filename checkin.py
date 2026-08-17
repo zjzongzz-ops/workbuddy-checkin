@@ -17,6 +17,7 @@ WorkBuddy 每日积分自动签到脚本
 import json
 import os
 import sys
+import time
 import urllib.error
 import urllib.request
 from datetime import datetime
@@ -135,33 +136,70 @@ def is_already_checked(resp: dict) -> bool:
     return False
 
 
-def checkin(creds: dict) -> bool:
-    """执行签到 - 直接领取，不依赖状态查询（废弃接口不可靠）"""
-    log("=" * 50)
-    log("  步骤1/2: 领取每日签到积分")
-    log("=" * 50)
-    log("调用领取接口...")
-    result = api_post(DAILY_CHECKIN_URL, creds)
-
-    if is_already_checked(result):
-        log("[OK] 今日已签到（可能是重复请求或手动签到）")
-        return True
-
-    code = result.get("code")
-    if code is not None and code not in (0, 200):
-        msg = result.get("msg", result.get("message", "未知错误"))
-        log(f"[FAIL] 签到失败: code={code}, msg={msg}")
-        return False
-
-    data = result.get("data", result)
+def verify_checkin(creds: dict) -> bool:
+    """用新接口 checkin-activity-status 验证今日签到是否真实生效"""
+    result = api_post(CHECKIN_ACTIVITY_STATUS_URL, creds)
+    data = result.get("data")
     if isinstance(data, dict):
-        credit = data.get("credit", data.get("points", data.get("today_credit", "?")))
+        checked = bool(data.get("today_checked_in"))
         streak = data.get("streak_days", "?")
-        log(f"[OK] 签到成功! 获得 {credit} 积分, 连续签到 {streak} 天")
-    else:
-        log(f"[OK] 签到响应: {result}")
+        dates = data.get("checkin_dates") or []
+        log(f"   验证: today_checked_in={checked}, streak_days={streak}")
+        if dates:
+            log(f"   签到记录: {', '.join(dates[-5:])}")
+        return checked
+    log(f"   [警告] 验证接口无数据: {result.get('code')} {result.get('msg', '')}")
+    return False
 
-    return True
+
+def checkin(creds: dict) -> bool:
+    """执行签到 - 直接领取 + 自检验证 + 自动重试
+
+    策略: 领取后调用 checkin-activity-status 验证 today_checked_in,
+    未生效则等待后重试(最多 MAX_RETRY 次), 彻底失败返回 False,
+    让 GitHub Actions 变红触发邮件通知。
+    """
+    max_retry = int(os.environ.get("WORKBUDDY_MAX_RETRY", "3"))
+    retry_wait = int(os.environ.get("WORKBUDDY_RETRY_WAIT", "30"))
+    today = datetime.now().strftime("%Y-%m-%d")
+
+    log("=" * 50)
+    log(f"  步骤1/2: 领取每日签到积分 (重试上限 {max_retry} 次)")
+    log("=" * 50)
+
+    for attempt in range(1, max_retry + 1):
+        log(f"[尝试 {attempt}/{max_retry}] 调用领取接口...")
+        result = api_post(DAILY_CHECKIN_URL, creds)
+
+        # 已签到：今天领过了，仍需验证
+        if is_already_checked(result):
+            log("   领取接口返回: 今日已签到（或重复请求）")
+        else:
+            code = result.get("code")
+            if code is not None and code not in (0, 200):
+                msg = result.get("msg", result.get("message", "未知错误"))
+                log(f"   [FAIL] 领取请求失败: code={code}, msg={msg}")
+            else:
+                data = result.get("data", result)
+                if isinstance(data, dict):
+                    credit = data.get("credit", data.get("points", data.get("today_credit", "?")))
+                    streak = data.get("streak_days", "?")
+                    log(f"   [OK] 领取成功! 获得 {credit} 积分, 连续签到 {streak} 天")
+                else:
+                    log(f"   [OK] 领取响应: {result}")
+
+        # 自检验证
+        log("自检: 查询活动状态确认签到生效...")
+        if verify_checkin(creds):
+            log("[OK] 验证通过，今日签到确认生效")
+            return True
+
+        if attempt < max_retry:
+            log(f"[!] 验证未通过，{retry_wait} 秒后重试...")
+            time.sleep(retry_wait)
+
+    log(f"[FAIL] 重试 {max_retry} 次后签到仍未生效，请人工检查！")
+    return False
 
 
 def send_chat(creds: dict) -> bool:
